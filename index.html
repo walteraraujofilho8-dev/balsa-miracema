@@ -3,94 +3,255 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Onde está a Balsa?</title>
+  <title>Mapa da Balsa — Miracema / Tocantínia</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
   <style>
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; padding: 16px; background: #0d0f12; color: #f4f6f8; }
+    :root {
+      --bg: #0c0e12;
+      --card: #141820;
+      --border: #252c3a;
+      --text: #f3f5f8;
+      --muted: #9aa4b2;
+      --accent: #f59e0b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+
     .card {
-      background: #161a20; border: 1px solid #262c36;
-      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 14px;
     }
-    h1 { margin: 0 0 6px; font-size: 1.2rem; }
-    .muted { color: #9aa4b2; font-size: 0.86rem; margin: 0; }
-    .destaque {
-      margin-top: 12px; padding: 14px; border-radius: 12px;
-      background: #0d0f12; border-left: 4px solid #f59e0b;
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.35rem;
     }
-    .status-txt { font-size: 1.05rem; font-weight: 700; }
-    .meta { font-size: 0.82rem; color: #9aa4b2; margin-top: 4px; }
+
+    .sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    #mapa {
+      width: 100%;
+      height: 430px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      background: #10141c;
+    }
+
+    .status-box {
+      border-left: 4px solid var(--accent);
+      background: rgba(245, 158, 11, 0.08);
+      padding: 12px 14px;
+      border-radius: 8px;
+      margin: 14px 0;
+    }
+
+    .status-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .meta {
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.5;
+    }
+
     button {
-      margin-top: 12px; width: 100%; padding: 11px; border-radius: 10px;
-      border: none; background: #f59e0b; color: #111317; font-weight: 700; cursor: pointer;
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 13px 16px;
+      font-size: 0.98rem;
+      font-weight: 700;
+      cursor: pointer;
+      background: var(--accent);
+      color: #111318;
+    }
+
+    button:hover {
+      filter: brightness(1.05);
     }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1 id="titulo">Acompanhamento da Balsa</h1>
-    <p class="muted">Consulte antes de sair para evitar espera desnecessária.</p>
+  <div class="container">
+    <div class="card">
+      <h1 id="titulo-rota">Travessia Miracema do Tocantins — Tocantínia</h1>
+      <p class="sub">Acompanhe a posição da balsa no mapa em tempo real.</p>
 
-    <div class="destaque">
-      <div id="statusAtual" class="status-txt">Aguardando primeira leitura...</div>
-      <div id="detalhesPosicao" class="meta">Coordenadas e horário aparecerão aqui.</div>
+      <div id="status-box" class="status-box">
+        <div id="status-titulo" class="status-title">Carregando posição...</div>
+        <div id="status-detalhe" class="meta">Aguardando leitura da nuvem.</div>
+      </div>
+
+      <div id="mapa"></div>
+
+      <div style="margin-top: 14px;">
+        <button id="btn-atualizar" type="button">Atualizar agora</button>
+      </div>
     </div>
-
-    <button id="btnAtualizar">Atualizar agora</button>
   </div>
 
-  <script src="config.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="./config.js"></script>
   <script>
     const cfg = window.BALSA_CONFIG || {};
-    document.getElementById("titulo").textContent = cfg.nomeRota || "Acompanhamento da Balsa";
+    const margemA = cfg.margemA || { nome: "Miracema do Tocantins", lat: -9.566, lng: -48.396 };
+    const margemB = cfg.margemB || { nome: "Tocantínia", lat: -9.558, lng: -48.374 };
+    const tabela = cfg.tabelaPosicoes || "posicoes_balsa";
 
-    const elStatus = document.getElementById("statusAtual");
-    const elDetalhes = document.getElementById("detalhesPosicao");
+    if (cfg.nomeRota) {
+      document.getElementById("titulo-rota").textContent = cfg.nomeRota;
+    }
 
-    function renderizar(dado, origem) {
-      if (!dado) {
-        elStatus.textContent = "Sem posição registrada ainda";
-        elDetalhes.textContent = "Abra bordo.html em um aparelho com GPS para enviar a posição.";
+    const centroLat = (margemA.lat + margemB.lat) / 2;
+    const centroLng = (margemA.lng + margemB.lng) / 2;
+
+    const mapa = L.map("mapa").setView([centroLat, centroLng], 14);
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(mapa);
+
+    L.circleMarker([margemA.lat, margemA.lng], {
+      radius: 8,
+      color: "#38bdf8",
+      fillColor: "#38bdf8",
+      fillOpacity: 0.9
+    }).addTo(mapa).bindPopup(`<strong>${margemA.nome}</strong>`);
+
+    L.circleMarker([margemB.lat, margemB.lng], {
+      radius: 8,
+      color: "#34d399",
+      fillColor: "#34d399",
+      fillOpacity: 0.9
+    }).addTo(mapa).bindPopup(`<strong>${margemB.nome}</strong>`);
+
+    L.polyline(
+      [
+        [margemA.lat, margemA.lng],
+        [margemB.lat, margemB.lng]
+      ],
+      { color: "#94a3b8", weight: 2, dashArray: "6 6" }
+    ).addTo(mapa);
+
+    let marcadorBalsa = null;
+
+    function atualizarStatus(titulo, detalhe) {
+      document.getElementById("status-titulo").textContent = titulo;
+      document.getElementById("status-detalhe").textContent = detalhe;
+    }
+
+    function atualizarMarcadorBalsa(pos) {
+      const lat = Number(pos.latitude);
+      const lng = Number(pos.longitude);
+      if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+
+      const popupHtml = `
+        <strong>Balsa</strong><br />
+        Status: ${pos.status || "Em operação"}<br />
+        Velocidade: ${pos.velocidade_kmh ?? 0} km/h<br />
+        Lat/Lng: ${lat.toFixed(5)}, ${lng.toFixed(5)}
+      `;
+
+      if (!marcadorBalsa) {
+        marcadorBalsa = L.circleMarker([lat, lng], {
+          radius: 11,
+          color: "#ffffff",
+          weight: 2,
+          fillColor: "#f59e0b",
+          fillOpacity: 1
+        }).addTo(mapa).bindPopup(popupHtml);
+      } else {
+        marcadorBalsa.setLatLng([lat, lng]).setPopupContent(popupHtml);
+      }
+
+      marcadorBalsa.openPopup();
+      mapa.panTo([lat, lng]);
+    }
+
+    async function buscarUltimaPosicao() {
+      if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+        atualizarStatus(
+          "Configuração incompleta",
+          "Preencha supabaseUrl e supabaseAnonKey no config.js."
+        );
         return;
       }
-      const hora = dado.atualizado_em
-        ? new Date(dado.atualizado_em).toLocaleTimeString("pt-BR")
-        : "—";
-      elStatus.textContent = dado.status || "Em operação";
-      elDetalhes.textContent =
-        `Lat: ${Number(dado.latitude).toFixed(5)}, Lng: ${Number(dado.longitude).toFixed(5)} • ` +
-        `Vel: ${dado.velocidade_kmh ?? 0} km/h • Atualizado às ${hora} (${origem})`;
-    }
 
-    async function buscarPosicao() {
-      if (cfg.supabaseUrl && cfg.supabaseAnonKey) {
-        try {
-          const url = `${cfg.supabaseUrl}/rest/v1/${cfg.tabelaPosicoes}?select=*&order=id.desc&limit=1`;
-          const resp = await fetch(url, {
-            headers: {
-              "apikey": cfg.supabaseAnonKey,
-              "Authorization": `Bearer ${cfg.supabaseAnonKey}`
-            }
-          });
-          if (resp.ok) {
-            const rows = await resp.json();
-            if (rows && rows[0]) {
-              renderizar(rows[0], "nuvem");
-              return;
-            }
+      try {
+        const url = `${cfg.supabaseUrl}/rest/v1/${tabela}?select=*&order=id.desc&limit=1`;
+        const resp = await fetch(url, {
+          headers: {
+            apikey: cfg.supabaseAnonKey,
+            Authorization: `Bearer ${cfg.supabaseAnonKey}`
           }
-        } catch (_) {}
+        });
+
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+
+        const linhas = await resp.json();
+        if (!Array.isArray(linhas) || linhas.length === 0) {
+          atualizarStatus(
+            "Sem posição registrada ainda",
+            "Abra bordo.html em um aparelho com GPS para enviar a posição."
+          );
+          return;
+        }
+
+        const ultima = linhas[0];
+        atualizarMarcadorBalsa(ultima);
+
+        const hora = ultima.atualizado_em
+          ? new Date(ultima.atualizado_em).toLocaleTimeString("pt-BR")
+          : "agora";
+
+        atualizarStatus(
+          ultima.status || "Posição atualizada",
+          `Lat: ${Number(ultima.latitude).toFixed(5)} | Lng: ${Number(ultima.longitude).toFixed(5)} | Vel: ${ultima.velocidade_kmh ?? 0} km/h | Atualizado: ${hora}`
+        );
+      } catch (err) {
+        atualizarStatus(
+          "Falha ao consultar a nuvem",
+          `Detalhes: ${err.message}`
+        );
       }
-
-      const local = JSON.parse(localStorage.getItem("balsa_ultimo_v1") || "null");
-      renderizar(local, "memória local deste aparelho");
     }
 
-    document.getElementById("btnAtualizar").addEventListener("click", buscarPosicao);
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("sw.js").catch(() => {});
-    }
-    buscarPosicao();
-    setInterval(buscarPosicao, 5000);
+    document.getElementById("btn-atualizar").addEventListener("click", buscarUltimaPosicao);
+
+    buscarUltimaPosicao();
+    setInterval(buscarUltimaPosicao, cfg.intervaloEnvioMs || 5000);
   </script>
 </body>
 </html>

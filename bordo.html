@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bordo — Envio GPS da Balsa</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #0d0f12; color: #f4f6f8; }
+    .card {
+      background: #161a20; border: 1px solid #262c36;
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.15rem; }
+    .muted { color: #9aa4b2; font-size: 0.85rem; margin: 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .box { background: #0d0f12; border: 1px solid #222832; border-radius: 10px; padding: 10px; }
+    .label { font-size: 0.72rem; color: #9aa4b2; text-transform: uppercase; }
+    .val { font-size: 1rem; font-weight: 700; margin-top: 3px; }
+    select, button {
+      width: 100%; padding: 11px 12px; border-radius: 10px;
+      border: 1px solid #2c3340; font-size: 0.92rem; font-weight: 600; margin-top: 10px;
+    }
+    select { background: #0d0f12; color: #f4f6f8; }
+    button { cursor: pointer; background: #f59e0b; color: #111317; border: none; }
+    button.sec { background: #222832; color: #f4f6f8; }
+    .log {
+      background: #0b0d10; border-radius: 10px; padding: 10px;
+      max-height: 180px; overflow-y: auto; font-family: monospace; font-size: 0.78rem;
+    }
+    .log div { padding: 4px 0; border-bottom: 1px solid #191e26; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="tituloRota">Bordo da Balsa</h1>
+    <p class="muted">Coleta GPS, salva em fila se cair a internet e envia quando reconectar.</p>
+
+    <label class="label" style="display:block; margin-top:12px;">Status operacional</label>
+    <select id="statusSelect">
+      <option value="Em travessia (Miracema -> Tocantínia)">Em travessia (Miracema → Tocantínia)</option>
+      <option value="Em travessia (Tocantínia -> Miracema)">Em travessia (Tocantínia → Miracema)</option>
+      <option value="Atracada em Miracema">Atracada em Miracema</option>
+      <option value="Atracada em Tocantínia">Atracada em Tocantínia</option>
+      <option value="Parada / Manutenção">Parada / Manutenção</option>
+    </select>
+
+    <button id="btnSync">Forçar envio da fila agora</button>
+    <button id="btnLimpar" class="sec">Limpar fila local</button>
+  </div>
+
+  <div class="card">
+    <div class="label">Telemetria e Fila</div>
+    <p id="gpsMsg" class="muted" style="margin-top:4px;">Iniciando GPS...</p>
+    <div class="grid">
+      <div class="box"><div class="label">Latitude</div><div id="lat" class="val">—</div></div>
+      <div class="box"><div class="label">Longitude</div><div id="lng" class="val">—</div></div>
+      <div class="box"><div class="label">Velocidade</div><div id="vel" class="val">—</div></div>
+      <div class="box"><div class="label">Fila offline</div><div id="filaQtd" class="val">0</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="label" style="margin-bottom:6px;">Log de eventos</div>
+    <div id="log" class="log"></div>
+  </div>
+
+  <script src="config.js"></script>
+  <script>
+    const cfg = window.BALSA_CONFIG || {};
+    document.getElementById("tituloRota").textContent = "Bordo — " + (cfg.nomeRota || "Balsa");
+
+    const FILA_KEY = "balsa_fila_v1";
+    const ULTIMO_KEY = "balsa_ultimo_v1";
+    let fila = JSON.parse(localStorage.getItem(FILA_KEY) || "[]");
+
+    const elLat = document.getElementById("lat");
+    const elLng = document.getElementById("lng");
+    const elVel = document.getElementById("vel");
+    const elFila = document.getElementById("filaQtd");
+    const elMsg = document.getElementById("gpsMsg");
+    const elLog = document.getElementById("log");
+    const elStatus = document.getElementById("statusSelect");
+
+    function log(texto) {
+      const d = document.createElement("div");
+      d.textContent = `[${new Date().toLocaleTimeString("pt-BR")}] ${texto}`;
+      elLog.prepend(d);
+    }
+
+    function salvarFila() {
+      localStorage.setItem(FILA_KEY, JSON.stringify(fila));
+      elFila.textContent = String(fila.length);
+    }
+
+    async function enviarParaNuvem(itens) {
+      // Enquanto o Supabase não estiver configurado no config.js, salva localmente como "enviado em simulação"
+      if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+        return { ok: true, simulado: true, quantidade: itens.length };
+      }
+      const resp = await fetch(`${cfg.supabaseUrl}/rest/v1/${cfg.tabelaPosicoes}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": cfg.supabaseAnonKey,
+          "Authorization": `Bearer ${cfg.supabaseAnonKey}`,
+          "Prefer": "return=minimal"
+        },
+        body: JSON.stringify(itens)
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return { ok: true, simulado: false, quantidade: itens.length };
+    }
+
+    async function sincronizarFila() {
+      if (!navigator.onLine) {
+        log("Sem conexão de rede. Pontos permanecem na fila.");
+        return;
+      }
+      if (fila.length === 0) return;
+
+      const lote = [...fila];
+      try {
+        const res = await enviarParaNuvem(lote);
+        fila = [];
+        salvarFila();
+        log(res.simulado
+          ? `Simulação: ${res.quantidade} ponto(s) processado(s) (configure o Supabase no config.js para gravar na nuvem).`
+          : `Enviado para a nuvem: ${res.quantidade} ponto(s).`
+        );
+      } catch (e) {
+        log(`Falha ao enviar (${e.message}). Mantido na fila.`);
+      }
+    }
+
+    function registrarPosicao(pos) {
+      const kmh = pos.coords.speed != null && !Number.isNaN(pos.coords.speed)
+        ? Number((pos.coords.speed * 3.6).toFixed(1))
+        : 0;
+
+      const registro = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        velocidade_kmh: kmh,
+        precisao_m: Math.round(pos.coords.accuracy || 0),
+        status: elStatus.value,
+        atualizado_em: new Date().toISOString()
+      };
+
+      elLat.textContent = registro.latitude.toFixed(6);
+      elLng.textContent = registro.longitude.toFixed(6);
+      elVel.textContent = `${registro.velocidade_kmh} km/h`;
+      elMsg.textContent = `GPS ativo • Precisão ~${registro.precisao_m} m`;
+
+      localStorage.setItem(ULTIMO_KEY, JSON.stringify(registro));
+
+      if (navigator.onLine) {
+        fila.push(registro);
+        salvarFila();
+        sincronizarFila();
+      } else {
+        fila.push(registro);
+        salvarFila();
+        log(`Sem internet: ponto salvo na fila (#${fila.length}).`);
+      }
+    }
+
+    document.getElementById("btnSync").addEventListener("click", sincronizarFila);
+    document.getElementById("btnLimpar").addEventListener("click", () => {
+      fila = [];
+      salvarFila();
+      log("Fila local limpa.");
+    });
+
+    window.addEventListener("online", () => {
+      log("Conexão restabelecida. Sincronizando fila...");
+      sincronizarFila();
+    });
+
+    salvarFila();
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+
+    if ("geolocation" in navigator) {
+      navigator.geolocation.watchPosition(
+        registrarPosicao,
+        (err) => {
+          elMsg.textContent = `GPS: ${err.message}`;
+          log(`Aviso GPS: ${err.message}`);
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+      );
+    } else {
+      elMsg.textContent = "Navegador sem suporte a geolocalização.";
+    }
+  </script>
+</body>
+</html>

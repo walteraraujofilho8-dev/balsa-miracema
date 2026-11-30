@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Onde está a Balsa?</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: #0d0f12; color: #f4f6f8; }
+    .card {
+      background: #161a20; border: 1px solid #262c36;
+      border-radius: 14px; padding: 16px; margin-bottom: 14px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.2rem; }
+    .muted { color: #9aa4b2; font-size: 0.86rem; margin: 0; }
+    .destaque {
+      margin-top: 12px; padding: 14px; border-radius: 12px;
+      background: #0d0f12; border-left: 4px solid #f59e0b;
+    }
+    .status-txt { font-size: 1.05rem; font-weight: 700; }
+    .meta { font-size: 0.82rem; color: #9aa4b2; margin-top: 4px; }
+    button {
+      margin-top: 12px; width: 100%; padding: 11px; border-radius: 10px;
+      border: none; background: #f59e0b; color: #111317; font-weight: 700; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="titulo">Acompanhamento da Balsa</h1>
+    <p class="muted">Consulte antes de sair para evitar espera desnecessária.</p>
+
+    <div class="destaque">
+      <div id="statusAtual" class="status-txt">Aguardando primeira leitura...</div>
+      <div id="detalhesPosicao" class="meta">Coordenadas e horário aparecerão aqui.</div>
+    </div>
+
+    <button id="btnAtualizar">Atualizar agora</button>
+  </div>
+
+  <script src="config.js"></script>
+  <script>
+    const cfg = window.BALSA_CONFIG || {};
+    document.getElementById("titulo").textContent = cfg.nomeRota || "Acompanhamento da Balsa";
+
+    const elStatus = document.getElementById("statusAtual");
+    const elDetalhes = document.getElementById("detalhesPosicao");
+
+    function renderizar(dado, origem) {
+      if (!dado) {
+        elStatus.textContent = "Sem posição registrada ainda";
+        elDetalhes.textContent = "Abra bordo.html em um aparelho com GPS para enviar a posição.";
+        return;
+      }
+      const hora = dado.atualizado_em
+        ? new Date(dado.atualizado_em).toLocaleTimeString("pt-BR")
+        : "—";
+      elStatus.textContent = dado.status || "Em operação";
+      elDetalhes.textContent =
+        `Lat: ${Number(dado.latitude).toFixed(5)}, Lng: ${Number(dado.longitude).toFixed(5)} • ` +
+        `Vel: ${dado.velocidade_kmh ?? 0} km/h • Atualizado às ${hora} (${origem})`;
+    }
+
+    async function buscarPosicao() {
+      if (cfg.supabaseUrl && cfg.supabaseAnonKey) {
+        try {
+          const url = `${cfg.supabaseUrl}/rest/v1/${cfg.tabelaPosicoes}?select=*&order=id.desc&limit=1`;
+          const resp = await fetch(url, {
+            headers: {
+              "apikey": cfg.supabaseAnonKey,
+              "Authorization": `Bearer ${cfg.supabaseAnonKey}`
+            }
+          });
+          if (resp.ok) {
+            const rows = await resp.json();
+            if (rows && rows[0]) {
+              renderizar(rows[0], "nuvem");
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      const local = JSON.parse(localStorage.getItem("balsa_ultimo_v1") || "null");
+      renderizar(local, "memória local deste aparelho");
+    }
+
+    document.getElementById("btnAtualizar").addEventListener("click", buscarPosicao);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js").catch(() => {});
+    }
+    buscarPosicao();
+    setInterval(buscarPosicao, 5000);
+  </script>
+</body>
+</html>
